@@ -1,4 +1,5 @@
 """Bound Google Trends requests and retain successful comparisons in memory."""
+import json
 from datetime import datetime, timezone
 from threading import RLock
 from time import time
@@ -6,16 +7,45 @@ from math import ceil
 from urllib.parse import urlencode
 
 
+TRENDS_TIMEFRAME = 'today 3-m'
+
+
 def trends_url(keywords, geo):
+    if isinstance(geo, tuple):
+        dates = ','.join([TRENDS_TIMEFRAME] * len(geo))
+        query = ','.join(keywords * len(geo))
+        geo = ','.join(geo)
+    else:
+        dates = TRENDS_TIMEFRAME
+        query = ','.join(keywords)
     return 'https://trends.google.com/trends/explore?' + urlencode(
-        {'date': 'today 3-m', 'geo': geo, 'q': ','.join(keywords)})
+        {'date': dates, 'geo': geo, 'q': query})
 
 
 def load_google_trends(keywords, geo):
     from pytrends.request import TrendReq
     # No automatic retries: repeated requests can prolong a provider rate limit.
     connector = TrendReq(hl='en-US', tz=0, timeout=(10, 25), retries=0)
-    connector.build_payload(list(keywords), timeframe='today 3-m', geo=geo)
+    if isinstance(geo, tuple):
+        # Build one comparison with a country per series and a common time window.
+        # Use the country codes as column labels because every series has the same keyword.
+        connector.kw_list = list(geo)
+        connector.geo = ['']
+        connector.token_payload = {
+            'hl': connector.hl,
+            'tz': connector.tz,
+            'req': json.dumps({
+                'comparisonItem': [
+                    {'keyword': keywords[0], 'time': TRENDS_TIMEFRAME, 'geo': country}
+                    for country in geo
+                ],
+                'category': 0,
+                'property': '',
+            }),
+        }
+        connector._tokens()
+    else:
+        connector.build_payload(list(keywords), timeframe=TRENDS_TIMEFRAME, geo=geo)
     frame = connector.interest_over_time()
     if frame is not None and 'isPartial' in frame:
         frame = frame.loc[~frame['isPartial'].fillna(False).astype(bool)].drop(columns='isPartial')
@@ -34,6 +64,8 @@ class DemandStore:
         terms = tuple(sorted({str(k).strip() for k in keywords if str(k).strip()}))
         if not 1 <= len(terms) <= 5:
             raise ValueError('Select between one and five keywords.')
+        if isinstance(geo, tuple) and len(terms) != 1:
+            raise ValueError('Select one keyword for a country comparison.')
         key = (geo, terms)
         with self.lock:
             now = self.clock()

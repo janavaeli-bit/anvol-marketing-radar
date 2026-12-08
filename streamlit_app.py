@@ -111,36 +111,58 @@ with t3:
     else:
         c1,c2,c3=st.columns(3); cats=c1.multiselect('Category',sorted(social['Category'].unique()),default=sorted(social['Category'].unique())); platforms=c2.multiselect('Platform/source type',sorted(social['Platform'].unique()),default=sorted(social['Platform'].unique())); minimum=c3.slider('Minimum Social relevance',0,100,50); sv=social[social['Category'].isin(cats)&social['Platform'].isin(platforms)&(social['Social relevance']>=minimum)]; st.dataframe(sv[['Published','Age (days)','Social relevance','Platform','Headline','Category','Watch term','Source','Link']],use_container_width=True,hide_index=True,column_config={'Link':st.column_config.LinkColumn('Open')}); st.info('Next upgrade: direct platform APIs where commercially available. TikTok Research API is restricted to qualifying non-commercial research, so the commercial radar should not depend on it.')
 
+def show_demand(result, all_countries=False):
+    st.link_button('Open this comparison in Google Trends', result['url'])
+    if result['error']:
+        st.warning(result['error'])
+        if result['retry_seconds']:
+            minutes = (result['retry_seconds'] + 59) // 60
+            st.caption(f'New comparisons can be requested in about {minutes} minute(s). Existing cached comparisons remain available.')
+    if result['fetched_at']:
+        st.caption(f"Last successful retrieval: {result['fetched_at']}")
+    if result['stale']:
+        st.warning('Showing the last successful comparison. It has not been refreshed and may be out of date.')
+
+    df = result['data']
+    if df is not None and not df.empty:
+        if all_countries:
+            df = df.rename(columns={code: market for market, code in MARKET_GEO.items()})
+        st.line_chart(df, use_container_width=True, y_label='Relative search interest')
+        summary = demand_summary(df)
+        if all_countries:
+            summary = summary.rename(columns={'Keyword': 'Country'})
+        st.dataframe(summary, use_container_width=True, hide_index=True)
+    elif result['fetched_at']:
+        st.info('Google returned no measurable data for this comparison. Try a broader search.')
+    elif not result['error']:
+        st.info('Click Load search demand to fetch the comparison.')
+
+
 with t4:
     st.subheader('Search Demand')
-    st.caption('Experimental Google Trends layer. Values are relative interest, not absolute search volume. Load a comparison when needed; successful results are reused for up to 6 hours.')
-    market = st.selectbox('Market', CORE_MARKETS, key='demand_market')
-    terms = keywords[keywords['Market'] == market]['Keyword'].dropna().drop_duplicates().tolist()
-    with st.form('search_demand_form'):
-        selected = st.multiselect('Compare up to 5 keywords', terms, default=terms[:5], max_selections=5, key=f'demand_terms_{market}')
-        submitted = st.form_submit_button('Load search demand')
+    st.caption('Google Trends compares relative interest on a 0–100 scale over the past three months. Scores do not represent search counts.')
+    market = st.selectbox('Market', [*CORE_MARKETS, 'All countries'], key='demand_market')
+    all_countries = market == 'All countries'
+    if all_countries:
+        st.caption('Compare one keyword in Sweden, Finland, Estonia, Latvia and Lithuania on the same scale. A zero can indicate too little data to measure.')
+        with st.form('country_demand_form'):
+            keyword = st.text_input('Search keyword', placeholder='e.g. kendama').strip()
+            submitted = st.form_submit_button('Load search demand')
+        selected = [keyword] if keyword else []
+        geo = tuple(MARKET_GEO.values())
+    else:
+        terms = keywords[keywords['Market'] == market]['Keyword'].dropna().drop_duplicates().tolist()
+        with st.form('search_demand_form'):
+            selected = st.multiselect('Compare up to 5 keywords', terms, default=terms[:5], max_selections=5, key=f'demand_terms_{market}')
+            submitted = st.form_submit_button('Load search demand')
+        geo = MARKET_GEO[market]
+
     if selected:
         with st.spinner('Loading search demand…'):
-            result = demand_store().get(tuple(selected), MARKET_GEO[market], request=submitted)
-        st.link_button('Open this comparison in Google Trends', result['url'])
-        if result['error']:
-            st.warning(result['error'])
-            if result['retry_seconds']:
-                st.caption(f"New comparisons can be requested in about {(result['retry_seconds'] + 59) // 60} minute(s). Existing cached comparisons remain available.")
-        df = result['data']
-        if result['fetched_at']:
-            st.caption(f"Last successful retrieval: {result['fetched_at']}")
-        if result['stale']:
-            st.warning('Showing the last successful comparison. It has not been refreshed and may be out of date.')
-        if df is not None and not df.empty:
-            st.line_chart(df, use_container_width=True)
-            st.dataframe(demand_summary(df), use_container_width=True, hide_index=True)
-        elif result['fetched_at']:
-            st.info('Google returned no measurable data for this comparison. Try fewer or broader terms; this is not proof of zero demand.')
-        elif not result['error']:
-            st.info('Choose keywords and click Load search demand. Other dashboard actions do not send Google Trends requests.')
+            result = demand_store().get(tuple(selected), geo, request=submitted)
+        show_demand(result, all_countries)
     else:
-        st.info('Select at least one keyword to load a comparison.')
+        st.info('Enter a keyword to compare countries.' if all_countries else 'Select at least one keyword to load a comparison.')
 
 with t5:
     st.subheader('Keyword Watchlist'); st.dataframe(keywords,use_container_width=True,hide_index=True)
