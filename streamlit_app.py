@@ -60,7 +60,7 @@ def show_collection_status(label, status):
             st.text('\n'.join(status['errors']))
 
 @st.cache_resource
-def demand_store():
+def search_demand_store():
     return DemandStore()
 
 def demand_summary(df):
@@ -159,7 +159,7 @@ with t4:
 
     if selected:
         with st.spinner('Loading search demand…'):
-            result = demand_store().get(tuple(selected), geo, request=submitted)
+            result = search_demand_store().get(tuple(selected), geo, request=submitted)
         show_demand(result, all_countries)
     else:
         st.info('Enter a keyword to compare countries.' if all_countries else 'Select at least one keyword to load a comparison.')
